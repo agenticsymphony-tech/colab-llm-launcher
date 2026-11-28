@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# remote_provision.sh — Original remote setup & launch script for GLM-5.3-Flash Uncensored (321B)
-# on Google Colab NVIDIA GPUs (A100 40GB/80GB sm_80, L4 24GB sm_89, G4 96GB sm_120) via mw00/project-maya.
+# remote_provision.sh — Original multi-model remote setup & launch script for Project Maya
+# on Google Colab NVIDIA GPUs (A100 40GB/80GB sm_80, L4 24GB sm_89, G4 96GB sm_120).
+#
+# Supported models:
+#   glm53-uncensored  GLM-5.3-Flash Uncensored (321B, MikeRoz EXL3: 2.51 | 3.05 | 4.05) [default]
+#   minimax           MiniMax-M3.1-Flash (428B, Maya GGUF: maya-xs | maya-s)
+#   hy4               Hy4-Flash (220B, Maya GGUF: maya-xs | maya-s | maya-m | maya-l)
+#   ling              Ling-3.2-air (128B, Maya GGUF: maya-s | maya-m | maya-l)
 #
 # Usage:
-#   remote_provision.sh [QUANT_TIER=auto] [CTX=auto] [REMOTE_PORT=8090]
-#   QUANT_TIER : auto | 2.51 | 3.05 | 4.05
-#   CTX        : auto | 32768 | 65536 | 131072 | 262144
-#   REMOTE_PORT: 1..65535 (default: 8090)
+#   remote_provision.sh [QUANT_TIER=auto] [CTX=auto] [REMOTE_PORT=8090] [MODEL_FAMILY=glm53-uncensored] [ABLATION=auto]
 
 set -euo pipefail
 
@@ -30,12 +33,18 @@ die()  { printf '[provision][ERROR] %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-Usage: remote_provision.sh [QUANT_TIER=auto] [CTX=auto] [REMOTE_PORT=8090]
+Usage: remote_provision.sh [QUANT_TIER=auto] [CTX=auto] [REMOTE_PORT=8090] [MODEL_FAMILY=glm53-uncensored] [ABLATION=auto]
 
 Arguments (positional, optional):
-  QUANT_TIER   auto | 2.51 | 3.05 | 4.05   (default: auto)
-  CTX          auto | 32768 | 65536 | 131072 | 262144 (default: auto)
-  REMOTE_PORT  1..65535                    (default: 8090)
+  QUANT_TIER    auto or model-specific tier:
+                  glm53-uncensored : auto | 2.51 | 3.05 | 4.05
+                  minimax          : auto | maya-xs | maya-s
+                  hy4              : auto | maya-xs | maya-s | maya-m | maya-l
+                  ling             : auto | maya-s | maya-m | maya-l
+  CTX           auto | 32768 | 65536 | 131072 | 262144  (default: auto)
+  REMOTE_PORT   1..65535                                (default: 8090)
+  MODEL_FAMILY  glm53-uncensored | minimax | hy4 | ling (default: glm53-uncensored)
+  ABLATION      auto | on | off                         (default: auto; used by Maya setup)
 EOF
 }
 
@@ -47,15 +56,55 @@ fi
 QUANT_TIER="${1:-auto}"
 CTX="${2:-auto}"
 REMOTE_PORT="${3:-8090}"
+MODEL_FAMILY_RAW="${4:-glm53-uncensored}"
+ABLATION="${5:-auto}"
 
-case "${QUANT_TIER}" in
-  auto|2.51|3.05|4.05) ;;
-  *) die "Invalid QUANT_TIER '${QUANT_TIER}' (expected: auto|2.51|3.05|4.05)" ;;
+case "${MODEL_FAMILY_RAW,,}" in
+  glm53-uncensored|glm53|glm|glm-5.3-flash) MODEL_FAMILY="glm53-uncensored" ;;
+  minimax|minimax-m3.1|minimax-m3.1-flash|mm3) MODEL_FAMILY="minimax" ;;
+  hy4|hy4-flash) MODEL_FAMILY="hy4" ;;
+  ling|ling-3.2-air|ling32) MODEL_FAMILY="ling" ;;
+  *) die "Invalid MODEL_FAMILY '${MODEL_FAMILY_RAW}' (expected: glm53-uncensored|minimax|hy4|ling)" ;;
+esac
+
+case "${MODEL_FAMILY}" in
+  glm53-uncensored)
+    case "${QUANT_TIER}" in
+      auto|2.51|3.05|4.05) ;;
+      *) die "Invalid QUANT_TIER '${QUANT_TIER}' for ${MODEL_FAMILY} (expected: auto|2.51|3.05|4.05)" ;;
+    esac
+    ;;
+  minimax)
+    QUANT_TIER="${QUANT_TIER,,}"
+    case "${QUANT_TIER}" in
+      auto|maya-xs|maya-s) ;;
+      *) die "Invalid QUANT_TIER '${QUANT_TIER}' for ${MODEL_FAMILY} (expected: auto|maya-xs|maya-s)" ;;
+    esac
+    ;;
+  hy4)
+    QUANT_TIER="${QUANT_TIER,,}"
+    case "${QUANT_TIER}" in
+      auto|maya-xs|maya-s|maya-m|maya-l) ;;
+      *) die "Invalid QUANT_TIER '${QUANT_TIER}' for ${MODEL_FAMILY} (expected: auto|maya-xs|maya-s|maya-m|maya-l)" ;;
+    esac
+    ;;
+  ling)
+    QUANT_TIER="${QUANT_TIER,,}"
+    case "${QUANT_TIER}" in
+      auto|maya-s|maya-m|maya-l) ;;
+      *) die "Invalid QUANT_TIER '${QUANT_TIER}' for ${MODEL_FAMILY} (expected: auto|maya-s|maya-m|maya-l)" ;;
+    esac
+    ;;
 esac
 
 case "${CTX}" in
   auto|32768|65536|131072|262144) ;;
   *) die "Invalid CTX '${CTX}' (expected: auto|32768|65536|131072|262144)" ;;
+esac
+
+case "${ABLATION,,}" in
+  auto|on|off) ABLATION="${ABLATION,,}" ;;
+  *) die "Invalid ABLATION '${ABLATION}' (expected: auto|on|off)" ;;
 esac
 
 if ! [[ "${REMOTE_PORT}" =~ ^[0-9]+$ ]] || (( REMOTE_PORT < 1 || REMOTE_PORT > 65535 )); then
@@ -646,13 +695,172 @@ start_and_wait_server() {
   die "Timed out after ${ready_timeout}s waiting for http://127.0.0.1:${REMOTE_PORT}/v1/models"
 }
 
+# ---------------------------------------------------------------------------
+# 7. Multi-Model Provisioning via Project Maya CLI (MiniMax, Hy4, Ling)
+# ---------------------------------------------------------------------------
+prepare_maya_sources_only() {
+  if [[ ! -f "${MAYA_DIR}/CMakeLists.txt" ]]; then
+    log "Cloning ${MAYA_REPO} into ${MAYA_DIR}"
+    rm -rf "${MAYA_DIR}"
+    git clone --depth 1 "${MAYA_REPO}" "${MAYA_DIR}"
+  else
+    log "Reusing cached Project Maya repo at ${MAYA_DIR}"
+  fi
+
+  local llama_dir="${MAYA_DIR}/third_party/llama.cpp"
+  if [[ ! -f "${llama_dir}/ggml/CMakeLists.txt" || ! -d "${llama_dir}/gguf-py" ]]; then
+    log "Fetching pinned llama.cpp (${LLAMA_CPP_COMMIT:0:10})"
+    local zip_path="/tmp/llama.cpp-${LLAMA_CPP_COMMIT:0:10}.zip"
+    local unpack_dir="${MAYA_DIR}/third_party/_unpack"
+    rm -rf "${unpack_dir}" "${llama_dir}" "${zip_path}"
+    mkdir -p "${unpack_dir}"
+    curl -fL --retry 5 --retry-delay 2 -o "${zip_path}" \
+      "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_CPP_COMMIT}.zip"
+    unzip -q "${zip_path}" -d "${unpack_dir}"
+    mv "${unpack_dir}/llama.cpp-${LLAMA_CPP_COMMIT}" "${llama_dir}"
+    rm -rf "${unpack_dir}" "${zip_path}"
+  else
+    log "Reusing cached llama.cpp at ${llama_dir}"
+  fi
+}
+
+select_maya_native_model() {
+  local mem_total_mib=$((VRAM_MIB + RAM_TOTAL_MIB))
+  local tier="${QUANT_TIER}"
+
+  case "${MODEL_FAMILY}" in
+    minimax)
+      if [[ "${tier}" == "auto" ]]; then
+        if (( MIN_GPU_VRAM_MIB >= 78000 && mem_total_mib >= 140000 && DISK_AVAIL_MIB >= 135000 )); then
+          tier="maya-s"
+        else
+          tier="maya-xs"
+        fi
+      fi
+      MAYA_SETUP_ID="minimax-${tier}"
+      case "${tier}" in
+        maya-s)  NEED_DISK_MIB=126000 ;;
+        maya-xs) NEED_DISK_MIB=98000 ;;
+      esac
+      ;;
+    hy4)
+      if [[ "${tier}" == "auto" ]]; then
+        if (( MIN_GPU_VRAM_MIB >= 90000 && DISK_AVAIL_MIB >= 158000 )); then
+          tier="maya-l"
+        elif (( MIN_GPU_VRAM_MIB >= 78000 && DISK_AVAIL_MIB >= 138000 )); then
+          tier="maya-m"
+        elif (( MIN_GPU_VRAM_MIB >= 38000 && DISK_AVAIL_MIB >= 122000 )); then
+          tier="maya-s"
+        else
+          tier="maya-xs"
+        fi
+      fi
+      MAYA_SETUP_ID="hy4-flash-${tier}"
+      case "${tier}" in
+        maya-l)  NEED_DISK_MIB=154000 ;;
+        maya-m)  NEED_DISK_MIB=134000 ;;
+        maya-s)  NEED_DISK_MIB=120000 ;;
+        maya-xs) NEED_DISK_MIB=112000 ;;
+      esac
+      ;;
+    ling)
+      if [[ "${tier}" == "auto" ]]; then
+        if (( MIN_GPU_VRAM_MIB >= 60000 && DISK_AVAIL_MIB >= 68000 )); then
+          tier="maya-l"
+        elif (( MIN_GPU_VRAM_MIB >= 46000 && DISK_AVAIL_MIB >= 56000 )); then
+          tier="maya-m"
+        else
+          tier="maya-s"
+        fi
+      fi
+      MAYA_SETUP_ID="ling-3.2-air-${tier}"
+      case "${tier}" in
+        maya-l) NEED_DISK_MIB=64000 ;;
+        maya-m) NEED_DISK_MIB=52000 ;;
+        maya-s) NEED_DISK_MIB=42000 ;;
+      esac
+      ;;
+    *)
+      die "Unexpected native Maya model family: ${MODEL_FAMILY}"
+      ;;
+  esac
+
+  SELECTED_QUANT="${tier}"
+  CONFIG_PATH="${MAYA_DIR}/maya-${MAYA_SETUP_ID}.json"
+  ENGINE_LOG_PATH="/content/maya-${MAYA_SETUP_ID}.log"
+
+  log "Selected Project Maya native model: family=${MODEL_FAMILY} | setup_id=${MAYA_SETUP_ID} | est_disk=${NEED_DISK_MIB} MiB (free=${DISK_AVAIL_MIB} MiB)"
+  if [[ ! -f "${CONFIG_PATH}" ]] && (( DISK_AVAIL_MIB < NEED_DISK_MIB )); then
+    warn "Available /content disk (${DISK_AVAIL_MIB} MiB) is below estimated requirement (${NEED_DISK_MIB} MiB) for ${MAYA_SETUP_ID}; if another model is cached in ${MODELS_ROOT}, clear it or start a fresh Colab session."
+  fi
+}
+
+provision_maya_native_model() {
+  prepare_maya_sources_only
+  select_maya_native_model
+
+  local nvcc_bin
+  nvcc_bin="$(command -v nvcc || true)"
+  [[ -n "${nvcc_bin}" ]] || die "nvcc not found in PATH=${PATH}"
+
+  local -a maya_args=(
+    "${MAYA_DIR}/maya.py"
+    --setup
+    --model "${MAYA_SETUP_ID}"
+    --yes
+    --plain
+    --no-start
+    --backend cuda
+    --models-dir "${MODELS_ROOT}"
+    --llama-dir "${MAYA_DIR}/third_party/llama.cpp"
+    --nvcc "${nvcc_bin}"
+    --host 127.0.0.1
+    --port "${REMOTE_PORT}"
+    --no-speed-calibration
+  )
+  if [[ "${CTX}" != "auto" ]]; then
+    maya_args+=(--context "${CTX}")
+  fi
+  if [[ "${ABLATION}" != "auto" ]]; then
+    maya_args+=(--ablation "${ABLATION}")
+  fi
+
+  log "Running Project Maya non-interactive setup for ${MAYA_SETUP_ID}..."
+  (
+    cd "${MAYA_DIR}"
+    MAYA_SH=1 python3 "${maya_args[@]}"
+  )
+
+  if [[ ! -f "${CONFIG_PATH}" ]]; then
+    local fallback_cfg
+    fallback_cfg="$(ls -1t "${MAYA_DIR}"/maya-*.json 2>/dev/null | head -n1 || true)"
+    [[ -n "${fallback_cfg}" && -f "${fallback_cfg}" ]] || die "Expected Maya config not found after setup: ${CONFIG_PATH}"
+    CONFIG_PATH="${fallback_cfg}"
+  fi
+
+  python3 - "${CONFIG_PATH}" "${REMOTE_PORT}" "${ENGINE_LOG_PATH}" <<'PY'
+import json, pathlib, sys
+cfg_path, port, log_path = pathlib.Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+cfg["host"] = "127.0.0.1"
+cfg["port"] = port
+cfg["log"] = log_path
+cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+PY
+  log "Verified and normalized Maya config at ${CONFIG_PATH}"
+}
+
 main() {
   inspect_hardware
   install_dependencies
-  prepare_and_build_maya
-  select_tuning
-  download_and_pack_model
-  write_config
+  if [[ "${MODEL_FAMILY}" == "glm53-uncensored" ]]; then
+    prepare_and_build_maya
+    select_tuning
+    download_and_pack_model
+    write_config
+  else
+    provision_maya_native_model
+  fi
   start_and_wait_server
 }
 

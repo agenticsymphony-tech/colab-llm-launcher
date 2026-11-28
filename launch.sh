@@ -10,25 +10,52 @@ COLAB_BIN="${COLAB_BIN:-$HOME/.local/bin/colab}"
 KEY="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
 
 GPU="auto"
+MODEL="glm53-uncensored"
 QUANT="auto"
 CTX="auto"
+ABLATION="auto"
 LOCAL_PORT="${LOCAL_PORT:-18100}"
 REMOTE_PORT="${REMOTE_PORT:-8090}"
 SESSION="${SESSION:-glm53-own}"
 HIGH_MEM=0
 BG_MODE=0
 
+list_models() {
+  cat <<'EOF'
+Supported Project Maya models for Google Colab (A100 / G4 / L4):
+
+  Model (--model)    Params        Quants (--quant)                      Engine
+  -----------------  ------------  ------------------------------------  ---------
+  glm53-uncensored   321B (18B)    auto | 2.51 | 3.05 | 4.05 (EXL3)      maya      [default]
+  minimax            428B          auto | maya-xs (~87G) | maya-s (114G) maya-mm3
+  hy4                220B          auto | maya-xs | maya-s | maya-m | -l maya-hy4
+  ling               128B          auto | maya-s (34G) | -m (43G) | -l   maya-ling
+
+Examples:
+  ./launch.sh --bg                                          # GLM-5.3-Flash Uncensored (default)
+  ./launch.sh --model minimax --quant maya-s --bg           # MiniMax-M3.1-Flash 428B
+  ./launch.sh --model minimax --ablation on --bg            # MiniMax-M3.1-Flash (refusal ablation on)
+  ./launch.sh --model hy4 --quant maya-m --bg               # Hy4-Flash 220B (multimodal)
+  ./launch.sh --model ling --quant maya-l --bg              # Ling-3.2-air 128B (fits in 80GB VRAM)
+EOF
+}
+
 usage() {
   cat <<EOF
 Usage: $(basename "$0") [OPTIONS]
 
-Provision and launch GLM-5.3-Flash Uncensored on a Google Colab GPU VM, then
-open a local SSH tunnel for Web UI, OpenAI, and Anthropic/Claude Code clients.
+Provision and launch large open-weight MoE models (GLM-5.3-Flash Uncensored,
+MiniMax-M3.1-Flash, Hy4-Flash, Ling-3.2-air) on a Google Colab GPU VM via
+Project Maya, then open a local SSH tunnel for Web UI, OpenAI, and Claude Code.
 
 Options:
+  --model <name>                           Model family: glm53-uncensored | minimax | hy4 | ling
+                                           (default: ${MODEL})
+  --list-models                            List supported models, sizes, and examples
   --gpu <auto|A100|G4|L4>                  GPU preference (default: ${GPU})
-  --quant <auto|2.51|3.05|4.05>            EXL3 quant tier (default: ${QUANT})
+  --quant <tier>                           Quant tier (default: ${QUANT}; run --list-models)
   --ctx <auto|32768|65536|131072|262144>   Context length (default: ${CTX})
+  --ablation <auto|on|off>                 Runtime refusal ablation for Maya setup (default: ${ABLATION})
   --port <port>                            Local tunnel port (default: ${LOCAL_PORT})
   --remote-port <port>                     Remote server port (default: ${REMOTE_PORT})
   --session <name>                         Colab session name (default: ${SESSION})
@@ -40,6 +67,15 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --model|-m)
+      [[ $# -ge 2 ]] || { echo "[launch] Missing value for $1" >&2; exit 2; }
+      MODEL="$2"
+      shift 2
+      ;;
+    --list-models)
+      list_models
+      exit 0
+      ;;
     --gpu)
       [[ $# -ge 2 ]] || { echo "[launch] Missing value for $1" >&2; exit 2; }
       GPU="$2"
@@ -53,6 +89,11 @@ while [[ $# -gt 0 ]]; do
     --ctx)
       [[ $# -ge 2 ]] || { echo "[launch] Missing value for $1" >&2; exit 2; }
       CTX="$2"
+      shift 2
+      ;;
+    --ablation)
+      [[ $# -ge 2 ]] || { echo "[launch] Missing value for $1" >&2; exit 2; }
+      ABLATION="$2"
       shift 2
       ;;
     --port|-p)
@@ -99,10 +140,63 @@ case "${GPU^^}" in
     ;;
 esac
 
-case "$QUANT" in
-  auto|2.51|3.05|4.05) ;;
+case "${MODEL,,}" in
+  glm53-uncensored|glm53|glm|glm-5.3-flash) MODEL="glm53-uncensored" ;;
+  minimax|minimax-m3.1|minimax-m3.1-flash|mm3) MODEL="minimax" ;;
+  hy4|hy4-flash) MODEL="hy4" ;;
+  ling|ling-3.2-air|ling32) MODEL="ling" ;;
   *)
-    echo "[launch] Invalid --quant '${QUANT}'. Allowed: auto, 2.51, 3.05, 4.05" >&2
+    echo "[launch] Invalid --model '${MODEL}'. Allowed: glm53-uncensored, minimax, hy4, ling" >&2
+    exit 2
+    ;;
+esac
+
+case "$MODEL" in
+  glm53-uncensored)
+    case "$QUANT" in
+      auto|2.51|3.05|4.05) ;;
+      *)
+        echo "[launch] Invalid --quant '${QUANT}' for ${MODEL}. Allowed: auto, 2.51, 3.05, 4.05" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  minimax)
+    QUANT="${QUANT,,}"
+    case "$QUANT" in
+      auto|maya-xs|maya-s) ;;
+      *)
+        echo "[launch] Invalid --quant '${QUANT}' for ${MODEL}. Allowed: auto, maya-xs, maya-s" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  hy4)
+    QUANT="${QUANT,,}"
+    case "$QUANT" in
+      auto|maya-xs|maya-s|maya-m|maya-l) ;;
+      *)
+        echo "[launch] Invalid --quant '${QUANT}' for ${MODEL}. Allowed: auto, maya-xs, maya-s, maya-m, maya-l" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  ling)
+    QUANT="${QUANT,,}"
+    case "$QUANT" in
+      auto|maya-s|maya-m|maya-l) ;;
+      *)
+        echo "[launch] Invalid --quant '${QUANT}' for ${MODEL}. Allowed: auto, maya-s, maya-m, maya-l" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+esac
+
+case "${ABLATION,,}" in
+  auto|on|off) ABLATION="${ABLATION,,}" ;;
+  *)
+    echo "[launch] Invalid --ablation '${ABLATION}'. Allowed: auto, on, off" >&2
     exit 2
     ;;
 esac
@@ -274,7 +368,7 @@ ensure_session() {
 ensure_ssh_key
 ensure_session
 
-echo "[launch] Streaming remote_provision.sh to '${SESSION}' (quant=${QUANT}, ctx=${CTX}, remote_port=${REMOTE_PORT})..."
+echo "[launch] Streaming remote_provision.sh to '${SESSION}' (model=${MODEL}, quant=${QUANT}, ctx=${CTX}, remote_port=${REMOTE_PORT}, ablation=${ABLATION})..."
 if ! ssh \
   -i "$KEY" \
   -o "ProxyCommand=${COLAB_BIN} ssh --proxy-mode -s ${SESSION} -i ${KEY}" \
@@ -283,7 +377,7 @@ if ! ssh \
   -o ServerAliveInterval=20 \
   -o ServerAliveCountMax=6 \
   root@colab \
-  "bash -s -- '${QUANT}' '${CTX}' '${REMOTE_PORT}'" < "$REMOTE_PROVISION"; then
+  "bash -s -- '${QUANT}' '${CTX}' '${REMOTE_PORT}' '${MODEL}' '${ABLATION}'" < "$REMOTE_PROVISION"; then
   echo "[launch] Remote provisioning failed on session '${SESSION}'." >&2
   echo "[launch] To stop billing immediately, run: ${STOP_SCRIPT} --session ${SESSION} --port ${LOCAL_PORT}" >&2
   exit 1
