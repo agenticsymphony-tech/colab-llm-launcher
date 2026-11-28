@@ -361,11 +361,19 @@ DETECTED_MODEL_ID="glm-5.3-flash"
 
 if (( BG_MODE == 1 )); then
   SELF_SCRIPT="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
-  nohup bash "$SELF_SCRIPT" --_daemon \
-    --session "$SESSION" \
-    --port "$LOCAL_PORT" \
-    --remote-port "$REMOTE_PORT" \
-    </dev/null >>"$LOG_FILE" 2>&1 &
+  if command -v setsid >/dev/null 2>&1; then
+    nohup setsid bash "$SELF_SCRIPT" --_daemon \
+      --session "$SESSION" \
+      --port "$LOCAL_PORT" \
+      --remote-port "$REMOTE_PORT" \
+      </dev/null >>"$LOG_FILE" 2>&1 &
+  else
+    nohup bash "$SELF_SCRIPT" --_daemon \
+      --session "$SESSION" \
+      --port "$LOCAL_PORT" \
+      --remote-port "$REMOTE_PORT" \
+      </dev/null >>"$LOG_FILE" 2>&1 &
+  fi
   TUNNEL_PID=$!
   echo "$TUNNEL_PID" > "$PID_FILE"
 

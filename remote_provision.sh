@@ -607,7 +607,11 @@ start_and_wait_server() {
   local server_pid=$!
   printf '%s\n' "${server_pid}" > "${SERVER_PID_PATH}"
 
-  local deadline=$(( $(date +%s) + 600 ))
+  local ready_timeout="${READY_TIMEOUT:-1200}"
+  if ! [[ "${ready_timeout}" =~ ^[0-9]+$ ]] || (( ready_timeout < 30 )); then
+    ready_timeout=1200
+  fi
+  local deadline=$(( $(date +%s) + ready_timeout ))
   local last_report=0
   local models_json=""
 
@@ -639,7 +643,7 @@ start_and_wait_server() {
   done
 
   dump_failure_logs
-  die "Timed out after 600s waiting for http://127.0.0.1:${REMOTE_PORT}/v1/models"
+  die "Timed out after ${ready_timeout}s waiting for http://127.0.0.1:${REMOTE_PORT}/v1/models"
 }
 
 main() {
