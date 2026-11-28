@@ -1,0 +1,11 @@
+*.log
+*.tmp
+.env
+.env.*
+*id_ed25519*
+*id_rsa*
+*.pem
+*.key
+__pycache__/
+*.py[cod]
+.DS_Store
