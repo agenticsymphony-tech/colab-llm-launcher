@@ -195,8 +195,9 @@ run_tunnel_loop() {
   }
   trap _on_exit INT TERM
 
-  echo $$ > "$PID_FILE"
-  echo "[$(date '+%Y-%m-%d %H:%M:%S')] [tunnel] Starting tunnel supervisor (PID $$, session=${SESSION}, 127.0.0.1:${LOCAL_PORT} -> 127.0.0.1:${REMOTE_PORT})"
+  local sup_pid="${BASHPID:-$$}"
+  echo "$sup_pid" > "$PID_FILE"
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] [tunnel] Starting tunnel supervisor (PID ${sup_pid}, session=${SESSION}, 127.0.0.1:${LOCAL_PORT} -> 127.0.0.1:${REMOTE_PORT})"
 
   local attempt_log
   attempt_log="$(mktemp /tmp/glm53-ssh-attempt.XXXXXX)"

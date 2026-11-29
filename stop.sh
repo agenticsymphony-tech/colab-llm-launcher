@@ -77,15 +77,15 @@ for pf in "${pid_files[@]}"; do
   rm -f "$pf"
 done
 
-# Catch any stray SSH port-forward or proxy-mode bridge processes for this session/port.
+# Catch any stray SSH port-forward or proxy-mode bridge processes for this session.
 while IFS= read -r spid; do
   [[ -n "$spid" ]] || continue
   [[ "$spid" == "$$" || "$spid" == "$PPID" ]] && continue
-  if ps -p "$spid" -o args= 2>/dev/null | grep -qE -- "(-s ${SESSION}( |$)|127\\.0\\.0\\.1:${LOCAL_PORT}:127\\.0\\.0\\.1:)"; then
+  if ps -p "$spid" -o args= 2>/dev/null | grep -qE -- "-s ${SESSION}([[:space:]]|$)"; then
     echo "[stop] Killing stray tunnel process PID ${spid}..."
     kill_pid_tree "$spid"
   fi
-done < <(pgrep -f "ProxyCommand=.*ssh --proxy-mode -s ${SESSION}|127\\.0\\.0\\.1:${LOCAL_PORT}:127\\.0\\.0\\.1:.*root@colab" 2>/dev/null || true)
+done < <(pgrep -f "ProxyCommand=.*ssh --proxy-mode -s ${SESSION}([[:space:]]|$)" 2>/dev/null || true)
 
 if [[ ! -x "$COLAB_BIN" ]]; then
   echo "[stop] Error: Colab CLI not found or not executable: $COLAB_BIN" >&2
