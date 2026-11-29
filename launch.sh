@@ -253,18 +253,18 @@ is_hard_stop_error() {
   local out="$1"
   local allow_shape_fallback="${2:-0}"
 
-  if grep -qiE "429|Too Many Requests|rate.?limit|401|Unauthorized|403|Forbidden|not authenticated|invalid_grant|OAuth|credentials|token is invalid|insufficient compute|compute units?.*(0|exhausted|empty)" <<<"$out"; then
+  if grep -qiE "429|Too Many Requests|rate.?limit|401|Unauthorized|403|Forbidden|not authenticated|invalid_grant|OAuth|credentials|token is invalid|insufficient compute|compute units?.*(0|exhausted|empty)|quota|entitlement" <<<"$out"; then
     return 0
   fi
 
-  if (( allow_shape_fallback == 1 )); then
+  if (( allow_shape_fallback == 1 )) && grep -qiE "Backend rejected.*(accelerator|shape|high.?mem)|high.?mem|shape" <<<"$out"; then
     # colab new maps HTTP 400 shape/accelerator rejections to "Backend rejected accelerator ...".
     # Allow one fallback from A100 --high-mem -> standard A100 on shape rejection,
-    # but still hard-abort on explicit auth/rate/balance errors above.
+    # but still hard-abort on explicit auth/rate/balance/quota/entitlement errors above.
     return 1
   fi
 
-  if grep -qiE "quota|entitlement|Backend rejected|HTTP 400" <<<"$out"; then
+  if grep -qiE "Backend rejected|HTTP 400" <<<"$out"; then
     return 0
   fi
   return 1
@@ -335,8 +335,10 @@ ensure_session() {
       if (( rc == 0 )); then return 0; fi
       if (( rc == 2 )); then
         echo "[launch] High-RAM shape rejected for A100; falling back once to standard A100..."
-        try_allocate_once "A100" 0 0 && return 0 || true
+      else
+        echo "[launch] High-RAM allocation failed for A100; falling back once to standard A100..."
       fi
+      try_allocate_once "A100" 0 0 && return 0 || true
 
       try_allocate_once "G4" 0 0 && return 0 || true
       try_allocate_once "L4" 0 0 && return 0 || true
@@ -347,8 +349,10 @@ ensure_session() {
         if (( rc == 0 )); then return 0; fi
         if (( rc == 2 )); then
           echo "[launch] High-RAM shape rejected for A100; falling back once to standard A100..."
-          try_allocate_once "A100" 0 0 && return 0 || true
+        else
+          echo "[launch] High-RAM allocation failed for A100; falling back once to standard A100..."
         fi
+        try_allocate_once "A100" 0 0 && return 0 || true
       else
         try_allocate_once "A100" 0 0 && return 0 || true
       fi
