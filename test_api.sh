@@ -114,7 +114,7 @@ openai_payload = {
             "content": "Reply in one concise sentence confirming the OpenAI chat endpoint is working.",
         }
     ],
-    "max_tokens": 512,
+    "max_tokens": 4096,
     "temperature": 0.2,
 }
 status, oa_body, oa_elapsed = http_json("POST", "/v1/chat/completions", payload=openai_payload)
