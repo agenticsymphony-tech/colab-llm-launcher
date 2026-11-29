@@ -56,6 +56,7 @@ fi
 QUANT_TIER="${1:-auto}"
 CTX="${2:-auto}"
 REMOTE_PORT="${3:-8090}"
+SERVER_PID_PATH="/content/maya-server-${REMOTE_PORT}.pid"
 MODEL_FAMILY_RAW="${4:-glm53-uncensored}"
 ABLATION="${5:-auto}"
 
@@ -613,7 +614,7 @@ stop_existing_server() {
     fi
     rm -f "${SERVER_PID_PATH}"
   fi
-  pkill -f "/content/project-maya/serve/server\.py.*--port ${REMOTE_PORT}" >/dev/null 2>&1 || true
+  pkill -f "/content/project-maya/serve/server\.py.*--port ${REMOTE_PORT}([[:space:]]|$)" >/dev/null 2>&1 || true
   # Wait for any exiting maya engine child to release GPU VRAM before restarting
   for _ in $(seq 1 10); do
     pgrep -f "/content/project-maya/build/maya" >/dev/null 2>&1 || break
