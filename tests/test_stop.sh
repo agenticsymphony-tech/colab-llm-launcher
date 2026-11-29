@@ -13,6 +13,8 @@ expect_exit() {
 "$S" --help | grep -q "Usage:"
 expect_exit 2 -p
 expect_exit 2 --bogus
+expect_exit 2 -p 0
+expect_exit 2 --port 70000
 rc=0
 COLAB_BIN="/nonexistent/colab-cli" "$S" --session "ci-isolated-$$" --port 59999 >/dev/null 2>&1 || rc=$?
 [[ "$rc" == "1" ]] || { echo "FAIL missing COLAB_BIN -> exit $rc" >&2; exit 1; }

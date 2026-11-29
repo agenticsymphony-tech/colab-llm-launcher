@@ -42,6 +42,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1 || PORT > 65535 )); then
+  echo "ERROR: invalid --port: $PORT" >&2
+  exit 2
+fi
+if ! [[ "$TIMEOUT" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk "BEGIN { exit ($TIMEOUT > 0) ? 0 : 1 }"; then
+  echo "ERROR: invalid --timeout: $TIMEOUT" >&2
+  exit 2
+fi
+
 BASE_URL="http://${HOST}:${PORT}"
 echo "=== GLM-5.3 API Smoke Test (${BASE_URL}) ==="
 
