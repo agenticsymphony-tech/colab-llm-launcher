@@ -12,5 +12,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Syntax check shell scripts
         run: bash -n ./*.sh tests/*.sh
-      - name: Run offline smoke tests
-        run: bash tests/smoke_test.sh
+      - name: Run offline smoke and CLI tests
+        run: |
+          set -euo pipefail
+          bash tests/smoke_test.sh
+          for t in tests/test_*.sh; do
+            echo "=== Running $t ==="
+            bash "$t"
+          done
