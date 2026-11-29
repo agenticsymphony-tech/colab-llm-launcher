@@ -141,4 +141,10 @@ Always tear down your session when done to stop Colab compute unit consumption:
 
 ---
 
+## More by m3lon
+
+[Computer Use Linux](https://github.com/m3lonxd/computer-use-linux) ([site](https://computeruselinux.vercel.app)) · [Zen Browser Lite](https://github.com/m3lonxd/zen-browser-lite) ([site](https://zenbrowserlite.vercel.app)) · [NexGuard](https://github.com/m3lonxd/nexguard) ([site](https://nexguard.duckdns.org)) · [MAD68 HE Studio](https://github.com/m3lonxd/mad68-linux) · [YouTube](https://www.youtube.com/@m3lonxd)
+
+---
+
 Maintained by [m3lon (m3lonxd)](https://github.com/m3lonxd).
