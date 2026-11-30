@@ -1,0 +1,178 @@
+name: Star Gate
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  watch:
+    types: [started]
+
+permissions:
+  contents: read
+  pull-requests: write
+  statuses: write
+
+jobs:
+  check:
+    name: Check contributor star
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify contributor starred repository
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          TOKEN = os.environ["GITHUB_TOKEN"]
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          EVENT = os.environ["GITHUB_EVENT_NAME"]
+          ACTOR = os.environ.get("GITHUB_ACTOR", "")
+          PR_NUMBER = os.environ.get("PR_NUMBER", "")
+          PR_AUTHOR = os.environ.get("PR_AUTHOR", "")
+          PR_HEAD_SHA = os.environ.get("PR_HEAD_SHA", "")
+
+          MARKER = "<!-- star-check-reminder -->"
+          CONTEXT = "star-check"
+          API_BASE = "https://api.github.com"
+
+
+          def gh_request(method, path, payload=None):
+              data = None if payload is None else json.dumps(payload).encode("utf-8")
+              req = urllib.request.Request(
+                  f"{API_BASE}{path}",
+                  data=data,
+                  method=method,
+                  headers={
+                      "Authorization": f"Bearer {TOKEN}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      "Content-Type": "application/json",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  raw = resp.read().decode("utf-8")
+                  return json.loads(raw) if raw else None
+
+
+          def is_stargazer(repo, login):
+              target = login.lower()
+              page = 1
+              while True:
+                  items = gh_request("GET", f"/repos/{repo}/stargazers?per_page=100&page={page}") or []
+                  for user in items:
+                      if (user.get("login") or "").lower() == target:
+                          return True
+                  if len(items) < 100:
+                      return False
+                  page += 1
+
+
+          def post_status(repo, sha, state, description):
+              gh_request(
+                  "POST",
+                  f"/repos/{repo}/statuses/{sha}",
+                  {
+                      "state": state,
+                      "context": CONTEXT,
+                      "description": description[:140],
+                  },
+              )
+
+
+          def upsert_comment(repo, pr_num, body, create=True):
+              page = 1
+              existing = None
+              while existing is None:
+                  comments = gh_request(
+                      "GET", f"/repos/{repo}/issues/{pr_num}/comments?per_page=100&page={page}"
+                  ) or []
+                  for comment in comments:
+                      if MARKER in (comment.get("body") or ""):
+                          existing = comment
+                          break
+                  if len(comments) < 100:
+                      break
+                  page += 1
+
+              if existing is not None:
+                  if (existing.get("body") or "") != body:
+                      gh_request(
+                          "PATCH",
+                          f"/repos/{repo}/issues/comments/{existing['id']}",
+                          {"body": body},
+                      )
+              elif create:
+                  gh_request(
+                      "POST",
+                      f"/repos/{repo}/issues/{pr_num}/comments",
+                      {"body": body},
+                  )
+
+
+          def reminder_body(author):
+              return (
+                  f"{MARKER}\n"
+                  f"Thanks for opening this PR, @{author}!\n\n"
+                  "Before this PR can be merged, please ⭐ **star this repository**. "
+                  "The `star-check` status will turn green automatically a few seconds after you star it.\n"
+              )
+
+
+          def green_body(author):
+              return (
+                  f"{MARKER}\n"
+                  f"Thanks for starring the repository, @{author}! The `star-check` status is now green.\n"
+              )
+
+
+          def handle_pr(repo, pr_num, author, sha):
+              owner = repo.split("/", 1)[0]
+              if author.lower() == owner.lower() or author.endswith("[bot]"):
+                  post_status(repo, sha, "success", "Repo owner / bot exempt")
+                  return
+
+              if is_stargazer(repo, author):
+                  post_status(repo, sha, "success", "Thanks for starring the repository!")
+                  upsert_comment(repo, pr_num, green_body(author), create=False)
+              else:
+                  post_status(repo, sha, "failure", "Please star this repository before merge.")
+                  upsert_comment(repo, pr_num, reminder_body(author), create=True)
+
+
+          def handle_watch(repo, actor):
+              if not actor:
+                  return
+              target = actor.lower()
+              page = 1
+              while True:
+                  pulls = gh_request("GET", f"/repos/{repo}/pulls?state=open&per_page=100&page={page}") or []
+                  for pr in pulls:
+                      pr_author = (pr.get("user") or {}).get("login") or ""
+                      if pr_author.lower() == target:
+                          sha = pr["head"]["sha"]
+                          post_status(repo, sha, "success", "Thanks for starring the repository!")
+                          upsert_comment(repo, pr["number"], green_body(pr_author), create=False)
+                  if len(pulls) < 100:
+                      break
+                  page += 1
+
+
+          def main():
+              if EVENT == "pull_request_target" and PR_NUMBER and PR_AUTHOR and PR_HEAD_SHA:
+                  handle_pr(REPO, PR_NUMBER, PR_AUTHOR, PR_HEAD_SHA)
+              elif EVENT == "watch":
+                  handle_watch(REPO, ACTOR)
+
+
+          if __name__ == "__main__":
+              main()
+          PY
