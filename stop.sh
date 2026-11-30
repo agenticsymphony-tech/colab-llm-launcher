@@ -4,6 +4,7 @@ set -euo pipefail
 COLAB_BIN="${COLAB_BIN:-$HOME/.local/bin/colab}"
 SESSION="${SESSION:-glm53-own}"
 LOCAL_PORT="${LOCAL_PORT:-18100}"
+TUNNEL_ONLY=0
 
 usage() {
   cat <<EOF
@@ -14,6 +15,7 @@ Stop the local SSH tunnel(s) and terminate the Colab session to stop billing.
 Options:
   -s, --session <name>   Colab session name (default: ${SESSION})
   -p, --port <port>      Local tunnel port (default: ${LOCAL_PORT})
+      --tunnel-only      Only stop local SSH tunnels; keep the Colab VM running
   -h, --help             Show this help message
 EOF
 }
@@ -29,6 +31,10 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || { echo "[stop] Missing value for $1" >&2; exit 2; }
       LOCAL_PORT="$2"
       shift 2
+      ;;
+    --tunnel-only)
+      TUNNEL_ONLY=1
+      shift
       ;;
     -h|--help)
       usage
@@ -91,6 +97,11 @@ while IFS= read -r spid; do
     kill_pid_tree "$spid"
   fi
 done < <(pgrep -f "ProxyCommand=.*ssh --proxy-mode -s ${SESSION}([[:space:]]|$)" 2>/dev/null || true)
+
+if (( TUNNEL_ONLY )); then
+  echo "[stop] --tunnel-only: leaving Colab session '${SESSION}' running."
+  exit 0
+fi
 
 if [[ ! -x "$COLAB_BIN" ]]; then
   echo "[stop] Error: Colab CLI not found or not executable: $COLAB_BIN" >&2
